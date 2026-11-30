@@ -1,66 +1,92 @@
 import { ApplicationCommandOptionType, ApplicationCommandType } from "discord.js";
 import { DiscordCommand } from "../bot";
-import { loadRegistrations, lookupMojang, saveRegistration, USERNAME_PATTERN } from "../minecraft";
+import { BEDROCK_PATTERN, Edition, JAVA_PATTERN, loadRegistrations, lookupMojang, registeredName, saveRegistration } from "../minecraft";
+
+const EDITION_NAME = { java: "Java", bedrock: "Bedrock" };
 
 const Register : DiscordCommand = {
     //GUILD_ID: process.env.GUILD_ID,
     COMMAND_INFO: {
         name:"register",
-        description: "Add your Minecraft username to the server whitelist list",
+        description: "Add your Minecraft name to the server whitelist list",
         type: ApplicationCommandType.ChatInput,
         options: [
             {
-                name: "username",
-                description: "Your Minecraft (Java Edition) username",
+                name: "edition",
+                description: "Which Minecraft you play on",
                 type: ApplicationCommandOptionType.String,
                 required: true,
-                minLength: 3,
-                maxLength: 16
+                choices: [
+                    { name: "Java (PC)", value: "java" },
+                    { name: "Bedrock (console, phone, Windows)", value: "bedrock" }
+                ]
+            },
+            {
+                name: "username",
+                description: "Your Java username or Bedrock/Xbox gamertag",
+                type: ApplicationCommandOptionType.String,
+                required: true,
+                minLength: 1,
+                maxLength: 32
             }
         ]
     },
     ON_INTERACTION: async (cmd) => {
-        const input = cmd.options.getString("username", true).trim();
+        const edition = cmd.options.getString("edition", true) as Edition;
+        let input = cmd.options.getString("username", true).trim().replace(/\s+/g, " ");
 
-        if (!USERNAME_PATTERN.test(input)) {
-            await cmd.reply({ephemeral: true, content: "Minecraft usernames are 3-16 characters: letters, numbers and underscores only."});
+        if (edition === "java" && !JAVA_PATTERN.test(input)) {
+            await cmd.reply({ephemeral: true, content: "Java usernames are 3-16 characters: letters, numbers and underscores only."});
             return;
+        }
+        if (edition === "bedrock") {
+            input = input.replace(/^\./, ""); // people sometimes copy the "." Floodgate puts in front
+            if (!BEDROCK_PATTERN.test(input) || input.length > 16) {
+                await cmd.reply({ephemeral: true, content: "Bedrock gamertags are up to 16 characters: letters, numbers and spaces. Use the name shown on your Xbox/Microsoft profile, without the #1234 part."});
+                return;
+            }
         }
 
         await cmd.deferReply({ephemeral: true});
 
-        const account = await lookupMojang(input);
-        if (account === null) {
-            await cmd.editReply(`No Minecraft Java account is named \`${input}\`. Check the spelling and try again.`);
-            return;
+        let name = input;
+        let uuid: string | undefined;
+        if (edition === "java") {
+            const account = await lookupMojang(input);
+            if (account === null) {
+                await cmd.editReply(`No Minecraft Java account is named \`${input}\`. Check the spelling, or pick Bedrock if you play on console/phone.`);
+                return;
+            }
+            name = account?.name ?? input;
+            uuid = account?.uuid;
         }
-        const username = account?.name ?? input;
 
         const registrations = loadRegistrations();
         const takenBy = Object.entries(registrations).find(([id, reg]) => (
-            id !== cmd.user.id && reg.username.toLowerCase() === username.toLowerCase()
+            id !== cmd.user.id && registeredName(reg, edition)?.toLowerCase() === name.toLowerCase()
         ));
         if (takenBy) {
-            await cmd.editReply(`\`${username}\` is already registered by someone else. Ask a mod if that's wrong.`);
+            await cmd.editReply(`\`${name}\` is already registered by someone else. Ask a mod if that's wrong.`);
             return;
         }
 
-        const previous = registrations[cmd.user.id];
-        if (previous && previous.username.toLowerCase() === username.toLowerCase() && (previous.uuid || !account)) {
-            await cmd.editReply(`You're already registered as \`${previous.username}\`.`);
+        const reg = registrations[cmd.user.id] ?? {};
+        const previous = registeredName(reg, edition);
+        const unchanged = previous === name && (edition === "bedrock" || reg.java?.uuid || !uuid);
+        if (unchanged) {
+            await cmd.editReply(`You're already registered on ${EDITION_NAME[edition]} as \`${name}\`.`);
             return;
         }
 
-        saveRegistration(cmd.user.id, {
-            username,
-            uuid: account?.uuid,
-            discordTag: cmd.user.tag,
-            registeredAt: Date.now()
-        });
+        if (edition === "java") reg.java = { username: name, uuid };
+        else reg.bedrock = { gamertag: name };
+        reg.discordTag = cmd.user.tag;
+        reg.updatedAt = Date.now();
+        saveRegistration(cmd.user.id, reg);
 
-        await cmd.editReply(previous && previous.username.toLowerCase() !== username.toLowerCase()
-            ? `Updated your username from \`${previous.username}\` to \`${username}\`.`
-            : `Registered \`${username}\`. You'll be on the whitelist when the server opens.`);
+        await cmd.editReply(previous && previous.toLowerCase() !== name.toLowerCase()
+            ? `Updated your ${EDITION_NAME[edition]} name from \`${previous}\` to \`${name}\`.`
+            : `Registered \`${name}\` (${EDITION_NAME[edition]}). You'll be on the whitelist when the server opens.`);
     }
 }
 
