@@ -8,6 +8,7 @@
     "include": [
       "util.ts",
       "unixteam.ts",
+      "minecraft.ts",
       "bot.ts",
       "events/*.ts",
       "cmds/*.ts",
