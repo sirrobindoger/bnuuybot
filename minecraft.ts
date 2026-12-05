@@ -1,3 +1,4 @@
+import { rcon } from "./rcon";
 import { Resource } from "./util";
 
 // data/mcusers.json maps Discord user id -> registration.
@@ -62,4 +63,74 @@ export const lookupMojang = async (username: string): Promise<{name: string, uui
     } catch {
         return undefined;
     }
+};
+
+// --- Server whitelist, over RCON ---
+
+export const JOIN_ADDRESS: {[edition in Edition]: string} = {
+    java: "`mc.unixcore.sh`",
+    bedrock: "`mcb.unixcore.sh`, port `37039`"
+};
+
+/**
+ * Whether GeyserMC's global API knows this gamertag. Floodgate's fwhitelist looks players up there,
+ * and it only has gamertags that have joined a Geyser server before.
+ * Returns undefined if the API couldn't be reached.
+ */
+export const bedrockGamertagKnown = async (gamertag: string): Promise<boolean | undefined> => {
+    try {
+        const res = await fetch(`https://api.geysermc.org/v2/xbox/xuid/${encodeURIComponent(gamertag)}`, {
+            signal: AbortSignal.timeout(5000)
+        });
+        if (res.ok) return true;
+        const body = await res.json().catch(() => ({})) as {message?: string};
+        return res.status === 404 || /cache/i.test(body.message ?? "") ? false : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
+export type WhitelistEntry = { edition: Edition, name: string, previous?: string };
+export type WhitelistResult = WhitelistEntry & { ok: boolean, output: string };
+
+// Floodgate lists Bedrock players as "." + gamertag, spaces turned into "_", cut to 16 characters
+const listedName = (edition: Edition, name: string) => (
+    edition === "java" ? name : ("." + name.replace(/ /g, "_")).slice(0, 16)
+).toLowerCase();
+
+const whitelistCommand = (edition: Edition, action: "add" | "remove", name: string) => (
+    edition === "java"
+        ? `whitelist ${action} ${name}`
+        : `fwhitelist ${action} ${name.includes(" ") ? `"${name}"` : name}` // Floodgate's command for Bedrock players
+);
+
+export const registeredEntries = (): WhitelistEntry[] => Object.values(loadRegistrations()).flatMap((reg) => [
+    ...(reg.java ? [{ edition: "java" as const, name: reg.java.username }] : []),
+    ...(reg.bedrock ? [{ edition: "bedrock" as const, name: reg.bedrock.gamertag }] : [])
+]);
+
+/**
+ * Adds players to the Minecraft server whitelist (dropping a previous name that changed),
+ * then reads the whitelist back to check each one is on it. Rejects if RCON can't be reached.
+ */
+export const syncWhitelist = async (entries: WhitelistEntry[]): Promise<WhitelistResult[]> => {
+    const commands: string[] = [];
+    const addIndex = entries.map(({ edition, name, previous }) => {
+        if (previous && previous.toLowerCase() !== name.toLowerCase()) commands.push(whitelistCommand(edition, "remove", previous));
+        commands.push(whitelistCommand(edition, "add", name));
+        return commands.length - 1;
+    });
+    const outputs = await rcon(commands, 10_000 + commands.length * 1_000);
+
+    // Floodgate looks gamertags up online and replies after the command returns, so give it a moment
+    if (entries.some((e) => e.edition === "bedrock")) await new Promise((r) => setTimeout(r, 4_000));
+    const [list = ""] = await rcon(["whitelist list"]);
+    const colon = list.indexOf(":");
+    const listed = new Set(colon === -1 ? [] : list.slice(colon + 1).split(",").map((n) => n.trim().toLowerCase()).filter(Boolean));
+
+    return entries.map((entry, i) => ({
+        ...entry,
+        ok: listed.has(listedName(entry.edition, entry.name)),
+        output: outputs[addIndex[i]!] ?? ""
+    }));
 };

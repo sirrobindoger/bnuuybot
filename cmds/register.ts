@@ -1,6 +1,7 @@
 import { ApplicationCommandOptionType, ApplicationCommandType } from "discord.js";
 import { DiscordCommand } from "../bot";
-import { BEDROCK_PATTERN, Edition, JAVA_PATTERN, loadRegistrations, lookupMojang, registeredName, saveRegistration } from "../minecraft";
+import { BEDROCK_PATTERN, bedrockGamertagKnown, Edition, JAVA_PATTERN, JOIN_ADDRESS, loadRegistrations, lookupMojang, registeredName, saveRegistration, syncWhitelist, WhitelistResult } from "../minecraft";
+import { rconConfigured } from "../rcon";
 
 const EDITION_NAME = { java: "Java", bedrock: "Bedrock" };
 
@@ -73,20 +74,40 @@ const Register : DiscordCommand = {
         const reg = registrations[cmd.user.id] ?? {};
         const previous = registeredName(reg, edition);
         const unchanged = previous === name && (edition === "bedrock" || reg.java?.uuid || !uuid);
+        let saved: string;
         if (unchanged) {
-            await cmd.editReply(`You're already registered on ${EDITION_NAME[edition]} as \`${name}\`.`);
-            return;
+            // registering the same name again retries the whitelist, e.g. after joining once from Bedrock
+            saved = `You're registered on ${EDITION_NAME[edition]} as \`${name}\`.`;
+        } else {
+            if (edition === "java") reg.java = { username: name, uuid };
+            else reg.bedrock = { gamertag: name };
+            reg.discordTag = cmd.user.tag;
+            reg.updatedAt = Date.now();
+            saveRegistration(cmd.user.id, reg);
+            saved = previous && previous.toLowerCase() !== name.toLowerCase()
+                ? `Updated your ${EDITION_NAME[edition]} name from \`${previous}\` to \`${name}\`.`
+                : `Registered \`${name}\` (${EDITION_NAME[edition]}).`;
         }
 
-        if (edition === "java") reg.java = { username: name, uuid };
-        else reg.bedrock = { gamertag: name };
-        reg.discordTag = cmd.user.tag;
-        reg.updatedAt = Date.now();
-        saveRegistration(cmd.user.id, reg);
-
-        await cmd.editReply(previous && previous.toLowerCase() !== name.toLowerCase()
-            ? `Updated your ${EDITION_NAME[edition]} name from \`${previous}\` to \`${name}\`.`
-            : `Registered \`${name}\` (${EDITION_NAME[edition]}). You'll be on the whitelist when the server opens.`);
+        if (!rconConfigured()) {
+            await cmd.editReply(`${saved} You'll be on the whitelist when the server opens.`);
+            return;
+        }
+        // Floodgate can only whitelist gamertags GeyserMC has seen join a Geyser server before
+        if (edition === "bedrock" && await bedrockGamertagKnown(name) === false) {
+            await cmd.editReply(`In order to whitelist on Bedrock you must try connecting to the server (${JOIN_ADDRESS.bedrock}) at least once. `
+                + `After connecting, re-run \`/register\`.`);
+            return;
+        }
+        let result: WhitelistResult | undefined;
+        try {
+            [result] = await syncWhitelist([{ edition, name, previous: unchanged ? undefined : previous }]);
+        } catch (error) {
+            console.error("register: whitelist sync failed", error);
+        }
+        await cmd.editReply(result?.ok
+            ? `${saved} You're on the whitelist. Join at ${JOIN_ADDRESS[edition]}.`
+            : `${saved} Couldn't add you to the whitelist right now, a mod will sort it out.`);
     }
 }
 
