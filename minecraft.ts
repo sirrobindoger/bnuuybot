@@ -72,36 +72,18 @@ export const JOIN_ADDRESS: {[edition in Edition]: string} = {
     bedrock: "`mcb.unixcore.sh`, port `37039`"
 };
 
-/**
- * Whether GeyserMC's global API knows this gamertag. Floodgate's fwhitelist looks players up there,
- * and it only has gamertags that have joined a Geyser server before.
- * Returns undefined if the API couldn't be reached.
- */
-export const bedrockGamertagKnown = async (gamertag: string): Promise<boolean | undefined> => {
-    try {
-        const res = await fetch(`https://api.geysermc.org/v2/xbox/xuid/${encodeURIComponent(gamertag)}`, {
-            signal: AbortSignal.timeout(5000)
-        });
-        if (res.ok) return true;
-        const body = await res.json().catch(() => ({})) as {message?: string};
-        return res.status === 404 || /cache/i.test(body.message ?? "") ? false : undefined;
-    } catch {
-        return undefined;
-    }
-};
-
 export type WhitelistEntry = { edition: Edition, name: string, previous?: string };
-export type WhitelistResult = WhitelistEntry & { ok: boolean, output: string };
+// unseen: a Bedrock gamertag that hasn't tried to join the server yet, so there's nothing to whitelist
+export type WhitelistResult = WhitelistEntry & { ok: boolean, unseen?: boolean, output: string };
 
-// Floodgate lists Bedrock players as "." + gamertag, spaces turned into "_", cut to 16 characters
-const listedName = (edition: Edition, name: string) => (
-    edition === "java" ? name : ("." + name.replace(/ /g, "_")).slice(0, 16)
-).toLowerCase();
-
+// Java players go through the vanilla whitelist. Bedrock players go through the server's BedrockSeen plugin
+// (mc-plugin/BedrockSeen), which remembers the Floodgate UUID of every Bedrock player who tries to join.
+// Floodgate's own fwhitelist can't be used: it looks gamertags up in GeyserMC's global cache, and players
+// the whitelist kicks never get into it.
 const whitelistCommand = (edition: Edition, action: "add" | "remove", name: string) => (
     edition === "java"
         ? `whitelist ${action} ${name}`
-        : `fwhitelist ${action} ${name.includes(" ") ? `"${name}"` : name}` // Floodgate's command for Bedrock players
+        : `${action === "add" ? "bedrockwhitelist" : "bedrockunwhitelist"} ${name}`
 );
 
 export const registeredEntries = (): WhitelistEntry[] => Object.values(loadRegistrations()).flatMap((reg) => [
@@ -110,8 +92,9 @@ export const registeredEntries = (): WhitelistEntry[] => Object.values(loadRegis
 ]);
 
 /**
- * Adds players to the Minecraft server whitelist (dropping a previous name that changed),
- * then reads the whitelist back to check each one is on it. Rejects if RCON can't be reached.
+ * Adds players to the Minecraft server whitelist (dropping a previous name that changed) and checks each one
+ * made it: Java names by reading the whitelist back, Bedrock gamertags by BedrockSeen's reply.
+ * Rejects if RCON can't be reached.
  */
 export const syncWhitelist = async (entries: WhitelistEntry[]): Promise<WhitelistResult[]> => {
     const commands: string[] = [];
@@ -120,17 +103,17 @@ export const syncWhitelist = async (entries: WhitelistEntry[]): Promise<Whitelis
         commands.push(whitelistCommand(edition, "add", name));
         return commands.length - 1;
     });
+    commands.push("whitelist list");
     const outputs = await rcon(commands, 10_000 + commands.length * 1_000);
 
-    // Floodgate looks gamertags up online and replies after the command returns, so give it a moment
-    if (entries.some((e) => e.edition === "bedrock")) await new Promise((r) => setTimeout(r, 4_000));
-    const [list = ""] = await rcon(["whitelist list"]);
+    const list = outputs[outputs.length - 1] ?? "";
     const colon = list.indexOf(":");
     const listed = new Set(colon === -1 ? [] : list.slice(colon + 1).split(",").map((n) => n.trim().toLowerCase()).filter(Boolean));
 
-    return entries.map((entry, i) => ({
-        ...entry,
-        ok: listed.has(listedName(entry.edition, entry.name)),
-        output: outputs[addIndex[i]!] ?? ""
-    }));
+    return entries.map((entry, i) => {
+        const output = outputs[addIndex[i]!] ?? "";
+        if (entry.edition === "java") return { ...entry, ok: listed.has(entry.name.toLowerCase()), output };
+        // BedrockSeen replies WHITELISTED/ALREADY/FAILED <uuid> <name>, or UNSEEN <gamertag>
+        return { ...entry, ok: /^(WHITELISTED|ALREADY) /.test(output), unseen: output.startsWith("UNSEEN"), output };
+    });
 };

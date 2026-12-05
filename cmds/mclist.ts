@@ -23,10 +23,10 @@ const MCList : DiscordCommand = {
 
         // whitelist.json for the server folder (Java players with a known UUID)
         const whitelist = java.filter((j) => j.uuid).map((j) => ({uuid: j.uuid, name: j.username}));
-        // console commands cover everyone; fwhitelist is Floodgate's command for Bedrock players
+        // console commands cover everyone; bedrockwhitelist (BedrockSeen plugin) only works once that gamertag has tried to join
         const commands = [
             ...java.map((j) => `whitelist add ${j.username}`),
-            ...bedrock.map((g) => `fwhitelist add ${g.includes(" ") ? `"${g}"` : g}`)
+            ...bedrock.map((g) => `bedrockwhitelist ${g}`)
         ].join("\n");
 
         await cmd.reply({
@@ -34,7 +34,7 @@ const MCList : DiscordCommand = {
             content: [
                 `**${java.length}** Java, **${bedrock.length}** Bedrock registered.`,
                 `\`whitelist.json\`: ${whitelist.length} Java players with a verified UUID, drop into the server folder.`,
-                "`whitelist-commands.txt`: everyone, paste into the server console (Bedrock lines need Floodgate)."
+                "`whitelist-commands.txt`: everyone, paste into the server console (Bedrock lines need the BedrockSeen plugin)."
             ].join("\n"),
             files: [
                 new AttachmentBuilder(Buffer.from(JSON.stringify(whitelist, null, 2)), {name: "whitelist.json"}),

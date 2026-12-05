@@ -28,7 +28,7 @@ const MCSync : DiscordCommand = {
             const failed = results.filter((r) => !r.ok);
             await cmd.editReply([
                 `${results.length - failed.length} of ${results.length} registered names are on the whitelist.`,
-                ...failed.map((r) => `Not added: \`${r.name}\` (${r.edition})${r.output ? `: ${r.output}` : ""}`)
+                ...failed.map((r) => `Not added: \`${r.name}\` (${r.edition})${r.unseen ? ": hasn't tried to join from Bedrock yet" : r.output ? `: ${r.output}` : ""}`)
             ].join("\n").slice(0, 2000));
         } catch (error) {
             await cmd.editReply(`Couldn't reach the server over RCON: ${(error as Error).message}`);

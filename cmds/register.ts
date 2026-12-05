@@ -1,6 +1,6 @@
 import { ApplicationCommandOptionType, ApplicationCommandType } from "discord.js";
 import { DiscordCommand } from "../bot";
-import { BEDROCK_PATTERN, bedrockGamertagKnown, Edition, JAVA_PATTERN, JOIN_ADDRESS, loadRegistrations, lookupMojang, registeredName, saveRegistration, syncWhitelist, WhitelistResult } from "../minecraft";
+import { BEDROCK_PATTERN, Edition, JAVA_PATTERN, JOIN_ADDRESS, loadRegistrations, lookupMojang, registeredName, saveRegistration, syncWhitelist, WhitelistResult } from "../minecraft";
 import { rconConfigured } from "../rcon";
 
 const EDITION_NAME = { java: "Java", bedrock: "Bedrock" };
@@ -93,21 +93,22 @@ const Register : DiscordCommand = {
             await cmd.editReply(`${saved} You'll be on the whitelist when the server opens.`);
             return;
         }
-        // Floodgate can only whitelist gamertags GeyserMC has seen join a Geyser server before
-        if (edition === "bedrock" && await bedrockGamertagKnown(name) === false) {
-            await cmd.editReply(`In order to whitelist on Bedrock you must try connecting to the server (${JOIN_ADDRESS.bedrock}) at least once. `
-                + `After connecting, re-run \`/register\`.`);
-            return;
-        }
         let result: WhitelistResult | undefined;
         try {
             [result] = await syncWhitelist([{ edition, name, previous: unchanged ? undefined : previous }]);
         } catch (error) {
             console.error("register: whitelist sync failed", error);
         }
-        await cmd.editReply(result?.ok
-            ? `${saved} You're on the whitelist. Join at ${JOIN_ADDRESS[edition]}.`
-            : `${saved} Couldn't add you to the whitelist right now, a mod will sort it out.`);
+        if (result?.ok) {
+            await cmd.editReply(`${saved} You're whitelisted on ${EDITION_NAME[edition]}. Join at ${JOIN_ADDRESS[edition]}.`);
+        } else if (result?.unseen) {
+            // the server only learns a Bedrock player's ID when they try to join
+            await cmd.editReply(`${saved} The server hasn't seen \`${name}\` connect yet. In order to whitelist on Bedrock you must try connecting `
+                + `to the server (${JOIN_ADDRESS.bedrock}) at least once, using that gamertag. After connecting, re-run \`/register\`.`);
+        } else {
+            if (result) console.error("register: whitelist add failed", result);
+            await cmd.editReply(`${saved} Couldn't add you to the whitelist right now, a mod will sort it out.`);
+        }
     }
 }
 

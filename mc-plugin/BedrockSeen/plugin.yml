@@ -1,0 +1,21 @@
+name: BedrockSeen
+version: 1.0.0
+main: sh.unixcore.bedrockseen.BedrockSeen
+api-version: "26.3"
+description: Remembers Bedrock (Floodgate) players who try to join so bnuuybot's /register can whitelist them.
+commands:
+  bedrockseen:
+    description: Whether a Bedrock gamertag has tried to join
+    usage: /bedrockseen <gamertag>
+    permission: bedrockseen.admin
+  bedrockwhitelist:
+    description: Whitelist a Bedrock gamertag that has tried to join
+    usage: /bedrockwhitelist <gamertag>
+    permission: bedrockseen.admin
+  bedrockunwhitelist:
+    description: Remove a Bedrock gamertag from the whitelist
+    usage: /bedrockunwhitelist <gamertag>
+    permission: bedrockseen.admin
+permissions:
+  bedrockseen.admin:
+    default: op
