@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 import { Resource } from "./util";
 
 export const UNIX_TEAM_ROLE_NAME = "unix team";
-const REQUIRED_MONTHS = 3;
+const REQUIRED_MONTHS = 1;
 const ACTION_LIMIT = 3;
 const ACTION_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
 
@@ -97,7 +97,7 @@ const toTimestamp = (millis: number) => `<t:${Math.floor(millis / 1000)}:R>`;
 /**
  * Shared handler for /kick and /ban.
  * Members with the real Kick/Ban Members permission skip the unix team rules.
- * Unix team members need 3 months with the role and get 3 kicks/bans combined per rolling 24 hours.
+ * Unix team members need 1 month with the role and get 3 kicks/bans combined per rolling 24 hours.
  */
 export const moderate = async (cmd: ChatInputCommandInteraction, action: ModAction): Promise<void> => {
     if (!cmd.inCachedGuild()) return;
@@ -126,7 +126,7 @@ export const moderate = async (cmd: ChatInputCommandInteraction, action: ModActi
         updateTenure(invoker);
         const eligibleAt = getEligibleAt(invoker);
         if (eligibleAt > DateTime.now()) {
-            return deny(`You need to have had the ${UNIX_TEAM_ROLE_NAME} role for ${REQUIRED_MONTHS} months to use this. You'll be able to ${toTimestamp(eligibleAt.toMillis())}.`);
+            return deny(`You need to have had the ${UNIX_TEAM_ROLE_NAME} role for ${REQUIRED_MONTHS} month${REQUIRED_MONTHS === 1 ? "" : "s"} to use this. You'll be able to ${toTimestamp(eligibleAt.toMillis())}.`);
         }
 
         if (target?.roles.cache.has(role.id)) {
